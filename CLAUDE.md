@@ -11,6 +11,7 @@ npm run build      # tsc -b (client) + tsc -p tsconfig.server.json (server) + vi
 npm start          # production: Express serves the API and dist/ on :8787
 npm run lint       # oxlint
 npm test           # vitest: server/*.test.ts
+npm run check:palette   # colour-blind check of the map palette (see Accessibility)
 ```
 
 Tests cover demo-mode keyword and place matching (`server/demo.test.ts`) and road snapping with a stubbed `fetch` (`server/roads.test.ts`). To verify a change, run `npm run lint && npm test && npm run build`, then try it in the browser.
@@ -30,6 +31,7 @@ src/
   App.tsx       App state, Propose/Compare tabs, composer, loading stages, history, what the map draws
   types.ts      HistoryItem and compare Slot types
   hooks.ts      useCountUp (score reveal)
+  i18n.ts       Interface strings (English, Kannada), useT() hook, language context
   components/
     MapView.tsx      Leaflet map, hotspots, survey crosshair, road-construction animation, A/B tones
     ResultPanel.tsx  Score, stats, factors, pros/cons, improvements, "Compare with another proposal"
@@ -51,7 +53,9 @@ src/
 
 ## How the AI agent works (`server/claude.ts`)
 
-- It is a **single structured-output call**, not a multi-turn agent loop and not tool use. `client.messages.parse()` with `output_config.format: zodOutputFormat(Evaluation)` forces the reply to match the Zod schema exactly. The parsed object comes back as `response.parsed_output`.
+- By default it is a **single structured-output call**, not a multi-turn agent loop and not tool use. Every call goes through `structured()` in `server/llm.ts`: `client.beta.messages.parse()` with `output_config.format: betaZodOutputFormat(schema)`, server-side refusal fallbacks (`fallbacks: "default"`), and the shared system prompt as a cached block (`cache_control`) with any role text in a second block after it.
+- With `BLROAD_BOARD=1`, `server/board.ts` runs a **review board** instead: four specialist panelists (traffic/transit, cost/delivery, environment/social, safety) score only their own factors in parallel (`effort: "low"`), then a chair writes the full `Evaluation` from their reports. `collectFactors()` overwrites the chair's factor scores with the panel's, so the panel is authoritative. `/api/health` reports `reviewer: "board" | "single"`.
+- `scripts/eval.ts` benchmarks a reviewer (defensible verdict bands, ordered pairs, test-retest stability, measured cost). AI modes need `--yes` because they spend money.
 - Model: `process.env.BLROAD_MODEL || "claude-opus-5-5"`, with `effort: "medium"` and `max_tokens: 16000`.
 - **System prompt** sets the persona: a senior Bengaluru transport planner who knows BBMP/BDA, Namma Metro lines, BMTC, ORR, lakes and flooding, and land acquisition. Its rules:
   - Score each factor 0–10 with location-specific reasoning. For `cost`, a higher score means better value.
@@ -174,6 +178,20 @@ The server uses the Zod schema to constrain Claude. The client imports **types o
 - `prefers-reduced-motion` turns off the animations.
 - When adding UI, match this style: hairlines over boxes, mono for labels and numbers, at most one accent per element, and no decorative gradients or emoji.
 
+## Languages (`src/i18n.ts`)
+
+- Every interface string lives in `src/i18n.ts`. Components call `const t = useT()` and read `t.someKey`; never hard-code user-facing English in JSX. Strings with values are functions (`t.pinAt(lat, lng)`, `t.evaluated(score, verdict)`).
+- `en` is the source of truth. Its kind, factor and verdict names are read from `featureStyle.ts`, so the palette checker and the English UI share them. `kn` is typed as `Strings` (the shape of `en`), so a missing Kannada key is a compile error.
+- `App` holds `lang` (saved to `localStorage` as `blroad-lang`, mirrored to `<html lang>`) and provides it through `LangContext`. The header button switches language.
+- AI output (titles, summaries, reasoning) is **not** translated; it arrives in the model's language. Map tile attributions and Leaflet's base-layer names stay English.
+- Kannada typography: Noto Sans Kannada sits behind every font family, and `:lang(kn)` turns off the uppercase mono tracking on labels, which pulls Kannada clusters apart.
+- The compare headline is assembled from parts. Write each language's parts as that language's own sentences, with its terminal punctuation in `sentenceEnd`; don't translate English clause by clause.
+
+## Accessibility
+
+- **Colour is never the only cue.** Every kind has a one-letter `glyph` in `KIND_STYLE`, drawn inside point markers and construction-log swatches, and several line kinds are dashed.
+- `npm run check:palette` (`scripts/palette-check.ts`) simulates protanopia, deuteranopia and tritanopia (Machado et al. 2009) and lists colour pairs closer than ΔE*76 12. Compare tones are checked only against each other. Remaining close pairs must differ by dash or glyph. Run it whenever you add or recolour a kind.
+
 ## How the server works (`server/index.ts`)
 
 - Express 5 with `cors()` and `express.json({limit:"100kb"})`.
@@ -188,12 +206,13 @@ The server uses the Zod schema to constrain Claude. The client imports **types o
 | `ANTHROPIC_API_KEY` | Enables AI mode; without it the app runs in demo mode |
 | `BLROAD_MODEL` | Override the model (default `claude-opus-5-5`) |
 | `BLROAD_DEMO=1` | Force demo mode even if a key is set |
+| `BLROAD_BOARD=1` | Use the four-specialist review board instead of one reviewer |
 | `BLROAD_OSRM_URL` | Your own OSRM server (default: the public demo server) |
 | `PORT` | API port (default 8787) |
 
 ## Conventions and gotchas
 
 - Keep the client free of Node and SDK imports. It may import only types (and plain data like `AREAS`) from `src/shared`.
-- New feature kinds need a `KIND_STYLE` entry. Add `flow` if traffic should animate along it, and add the kind to `ROAD_KINDS` if it runs along an existing road.
+- New feature kinds need a `KIND_STYLE` entry (colour, label, glyph). Add `flow` if traffic should animate along it, and add the kind to `ROAD_KINDS` if it runs along an existing road. Add its Kannada name to `kn.kinds` and run `npm run check:palette`.
 - Every external call (Claude, OSRM, tiles) has a fallback path. Keep it that way, so the app still runs end to end with no key and no network routing.
 - Don't add fixed delays on the AI path. The demo-mode minimum wait exists only because demo answers are instant.

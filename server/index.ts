@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import { evaluateWithClaude } from "./claude.ts";
+import { evaluateWithBoard } from "./board.ts";
 import { evaluateDemo } from "./demo.ts";
 import { snapFeatures } from "./roads.ts";
 import type { EvaluateRequest, EvaluateResponse } from "../src/shared/schema.ts";
@@ -16,9 +17,12 @@ app.use(express.json({ limit: "100kb" }));
 const hasKey = Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
 const forceDemo = process.env.BLROAD_DEMO === "1";
 const mode: EvaluateResponse["mode"] = hasKey && !forceDemo ? "ai" : "demo";
+// BLROAD_BOARD=1: four specialist reviewers in parallel plus a chair, instead of one reviewer.
+// Five calls instead of one, so it costs more; scripts/eval.ts measures whether it is worth it.
+const useBoard = process.env.BLROAD_BOARD === "1";
 
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, mode });
+  res.json({ ok: true, mode, reviewer: mode === "ai" && useBoard ? "board" : "single" });
 });
 
 app.post("/api/evaluate", async (req, res) => {
@@ -42,7 +46,12 @@ app.post("/api/evaluate", async (req, res) => {
   };
 
   try {
-    const evaluation = mode === "ai" ? await evaluateWithClaude(request) : await evaluateDemo(request);
+    const evaluation =
+      mode === "demo"
+        ? await evaluateDemo(request)
+        : useBoard
+          ? (await evaluateWithBoard(request)).evaluation
+          : await evaluateWithClaude(request);
     evaluation.features = await snapFeatures(evaluation.features);
     res.json({ mode, evaluation } satisfies EvaluateResponse);
   } catch (err) {

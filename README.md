@@ -33,6 +33,41 @@ Production: `npm run build && npm start`, then open http://localhost:8787.
 - `server/demo.ts` — offline rule-based evaluator used when no key is set. It still routes its corridors over real roads, between the hotspots your prompt names.
 - `src/shared/areas.ts` — Bengaluru hotspots with coordinates and local context fed to the model.
 
+## The review board and how it is evaluated
+
+By default one Claude call judges the proposal. With `BLROAD_BOARD=1` a **review board** does it
+instead (`server/board.ts`):
+
+- **Four specialists run in parallel**: a traffic and transit engineer, a cost and delivery
+  specialist, an environmental and social assessor, and a road safety auditor. Each scores only its
+  own factors, without seeing the others' scores.
+- **A chair** reads the four reports and writes the verdict, cost, timeline, improvements and map.
+- **The factor scores are enforced in code** to be the panel's, so the chair cannot quietly
+  overrule a specialist.
+
+Every call shares one cached system prompt (prompt caching), returns schema-validated structured
+output, and has server-side refusal fallbacks on.
+
+Whether the board beats a single reviewer is measured rather than assumed. [`scripts/eval.ts`](scripts/eval.ts)
+runs 10 benchmark proposals, built so that planning practice agrees on the answer even though there
+is no true score:
+
+- **Defensible verdict bands**: nobody recommends filling Bellandur Lake.
+- **7 ordered pairs at the same site**: a separated bus lane on ORR should outscore two more car
+  lanes on ORR.
+- **Test-retest stability**: the same proposal, run again, should get nearly the same score.
+
+```bash
+npx tsx scripts/eval.ts                          # demo rule engine: free
+npx tsx scripts/eval.ts --mode single --yes      # one reviewer, 3 runs each (costs money)
+npx tsx scripts/eval.ts --mode board --yes       # the review board (about 5x the calls)
+```
+
+AI modes refuse to run without `--yes`, and report the measured token cost at list price and the
+cache hit rate. Results go to `docs/eval-<mode>.md`. The demo rule engine places 7 of 10 verdicts
+inside the defensible band and orders all 7 pairs correctly; its misses (rating "fill Bellandur
+Lake" 73) are the limit of keyword rules, which is what the AI modes are for.
+
 ## Contributing
 
 Contributions are welcome, especially local knowledge about Bengaluru's junctions. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started and [CLAUDE.md](CLAUDE.md) for how everything works.
