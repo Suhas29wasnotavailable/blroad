@@ -1,13 +1,8 @@
-import Anthropic from "@anthropic-ai/sdk";
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { AREAS, findArea } from "../src/shared/areas.ts";
 import { Evaluation, type EvaluateRequest } from "../src/shared/schema.ts";
+import { structured } from "./llm.ts";
 
-const MODEL = process.env.BLROAD_MODEL || "claude-opus-5-5";
-
-const client = new Anthropic();
-
-const SYSTEM_PROMPT = `You are a senior urban transport planner who knows Bengaluru's roads intimately: BBMP and BDA projects, Namma Metro (Purple, Green, Yellow, Pink, Blue lines and their status), BMTC bus operations, the Outer Ring Road IT corridor, lake and stormwater-drain constraints, land-acquisition realities and monsoon flooding.
+export const SYSTEM_PROMPT = `You are a senior urban transport planner who knows Bengaluru's roads intimately: BBMP and BDA projects, Namma Metro (Purple, Green, Yellow, Pink, Blue lines and their status), BMTC bus operations, the Outer Ring Road IT corridor, lake and stormwater-drain constraints, land-acquisition realities and monsoon flooding.
 
 A citizen describes a change they want to Bengaluru's road infrastructure. Judge it honestly, like a review board would:
 - Score each factor (traffic_flow, cost, feasibility, environment, social_impact, safety, public_transport) from 0 to 10 with specific reasoning tied to the actual location. For cost, a higher score means better value for money.
@@ -25,31 +20,24 @@ Then design the implementation as map features (3 to 10 of them):
 Known hotspots for reference:
 ${AREAS.map((a) => `- ${a.name} (${a.lat}, ${a.lng}): ${a.context}`).join("\n")}`;
 
-export async function evaluateWithClaude(req: EvaluateRequest): Promise<Evaluation> {
+/** The location context and proposal, as the user turn every reviewer receives. */
+export function proposalMessage(req: EvaluateRequest): string {
   const area = findArea(req.areaId);
   const location = [
-    area ? `Area: ${area.name} (${area.lat}, ${area.lng}). ${area.context}` : "Area: not specified, infer it from the proposal.",
-    req.focus ? `The user pinned a focus point at (${req.focus.lat.toFixed(5)}, ${req.focus.lng.toFixed(5)}).` : "",
+    area
+      ? `Area: ${area.name} (${area.lat}, ${area.lng}). ${area.context}`
+      : "Area: not specified, infer it from the proposal.",
+    req.focus
+      ? `The user pinned a focus point at (${req.focus.lat.toFixed(5)}, ${req.focus.lng.toFixed(5)}).`
+      : "",
   ]
     .filter(Boolean)
     .join("\n");
+  return `${location}\n\nProposal:\n${req.prompt}`;
+}
 
-  const response = await client.messages.parse({
-    model: MODEL,
-    max_tokens: 16000,
-    output_config: {
-      effort: "medium",
-      format: zodOutputFormat(Evaluation),
-    },
-    system: SYSTEM_PROMPT,
-    messages: [{ role: "user", content: `${location}\n\nProposal:\n${req.prompt}` }],
-  });
-
-  if (response.stop_reason === "refusal") {
-    throw new Error("The model declined to evaluate this proposal. Try rephrasing it.");
-  }
-  if (response.stop_reason === "max_tokens" || !response.parsed_output) {
-    throw new Error("The model's answer was incomplete. Please try again.");
-  }
-  return response.parsed_output;
+/** One reviewer, one structured call: the original design and still the default. */
+export async function evaluateWithClaude(req: EvaluateRequest): Promise<Evaluation> {
+  const { value } = await structured(Evaluation, SYSTEM_PROMPT, proposalMessage(req));
+  return value;
 }

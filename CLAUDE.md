@@ -53,7 +53,9 @@ src/
 
 ## How the AI agent works (`server/claude.ts`)
 
-- It is a **single structured-output call**, not a multi-turn agent loop and not tool use. `client.messages.parse()` with `output_config.format: zodOutputFormat(Evaluation)` forces the reply to match the Zod schema exactly. The parsed object comes back as `response.parsed_output`.
+- By default it is a **single structured-output call**, not a multi-turn agent loop and not tool use. Every call goes through `structured()` in `server/llm.ts`: `client.beta.messages.parse()` with `output_config.format: betaZodOutputFormat(schema)`, server-side refusal fallbacks (`fallbacks: "default"`), and the shared system prompt as a cached block (`cache_control`) with any role text in a second block after it.
+- With `BLROAD_BOARD=1`, `server/board.ts` runs a **review board** instead: four specialist panelists (traffic/transit, cost/delivery, environment/social, safety) score only their own factors in parallel (`effort: "low"`), then a chair writes the full `Evaluation` from their reports. `collectFactors()` overwrites the chair's factor scores with the panel's, so the panel is authoritative. `/api/health` reports `reviewer: "board" | "single"`.
+- `scripts/eval.ts` benchmarks a reviewer (defensible verdict bands, ordered pairs, test-retest stability, measured cost). AI modes need `--yes` because they spend money.
 - Model: `process.env.BLROAD_MODEL || "claude-opus-5-5"`, with `effort: "medium"` and `max_tokens: 16000`.
 - **System prompt** sets the persona: a senior Bengaluru transport planner who knows BBMP/BDA, Namma Metro lines, BMTC, ORR, lakes and flooding, and land acquisition. Its rules:
   - Score each factor 0–10 with location-specific reasoning. For `cost`, a higher score means better value.
@@ -204,6 +206,7 @@ The server uses the Zod schema to constrain Claude. The client imports **types o
 | `ANTHROPIC_API_KEY` | Enables AI mode; without it the app runs in demo mode |
 | `BLROAD_MODEL` | Override the model (default `claude-opus-5-5`) |
 | `BLROAD_DEMO=1` | Force demo mode even if a key is set |
+| `BLROAD_BOARD=1` | Use the four-specialist review board instead of one reviewer |
 | `BLROAD_OSRM_URL` | Your own OSRM server (default: the public demo server) |
 | `PORT` | API port (default 8787) |
 
